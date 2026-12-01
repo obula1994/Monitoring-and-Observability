@@ -1,0 +1,41 @@
+==================================================================================
+1. APPLICATION CLUSTER (AKS / EKS - Kubernetes)
+==================================================================================
+  [Namespace: app-prod]
+   └── Microservice (Deployment) / DB (StatefulSet)
+         │  (Step 1: Prints logs to stdout/stderr)
+         ▼
+  [Worker Node Host OS: /var/log/containers/*.log ──(symlink)──► /var/log/pods/*]
+         │  (Step 2: Both paths mounted via hostPath volume)
+         ▼
+  [Namespace: logging]
+   └── fluent-bit-xxxxx (DaemonSet - 1 Pod per worker node)
+         │  (Step 3: Queries K8s API for Pod/Namespace metadata & ships over TCP/TLS 24224)
+         │
+         │  ~~~~~~~ Private VNet/VPC Peering (Internal Network) ~~~~~~~
+         ▼
+==================================================================================
+2. LOGGING CLUSTER (Dedicated VMs - Provisioned via Ansible Playbook)
+==================================================================================
+  [Internal Load Balancer: 10.20.1.100:24224]
+         │
+         ├──► [3 Master VMs] (systemd: elasticsearch.service)
+         │     └── Role: node.roles: [ master ] (Cluster state & shard routing - Port 9300)
+         │
+         └──► [6 Worker / Data VMs] (systemd: fluentd / td-agent + elasticsearch.service)
+               ├── Fluentd Daemon (Listens on Port 24224)
+               │     │  (Step 4: Parses JSON, filters noise, buffers chunks to local SSD)
+               │     │  (Step 5: Sends HTTP POST /_bulk to localhost:9200 or Data VIP)
+               │     ▼
+               └── Elasticsearch Data/Ingest Node (Role: [ data, ingest ] + Local SSD Mount)
+                     ▲
+                     │  (Step 6: Queries via ES Internal LB on Port 9200)
+                     │  ~~~~~~~ Private VNet/VPC Peering ~~~~~~~
+==================================================================================
+3. OBSERVABILITY VM INSTANCES (Standalone Servers)
+==================================================================================
+  [Kibana Instance] ───────────────────────► Queries Elasticsearch Internal LB (Port 9200)
+  [Prometheus / Thanos / Grafana Instances] ──► Scrapes Exporters on VMs:
+                                                • Node Exporter (Port 9100)
+                                                • ES Exporter (Port 9114)
+                                                • Fluentd Prometheus Plugin (Port 24231)
